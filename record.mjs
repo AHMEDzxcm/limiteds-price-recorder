@@ -236,6 +236,11 @@ async function main() {
 		ids = [...new Set([...known, ...popular])];
 		log(`${known.length} items the game tracks + ${popular.length} popular limiteds`);
 	}
+	// Shuffle so that if Roblox blocks one batch, it's different items each hour.
+	for (let i = ids.length - 1; i > 0; i--) {
+		const k = Math.floor(Math.random() * (i + 1));
+		[ids[i], ids[k]] = [ids[k], ids[i]];
+	}
 	log(`${ids.length} tracked items`);
 
 	const details = await catalogDetails(ids);
