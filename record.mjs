@@ -28,7 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ------------------------------------------------------------------ HTTP helpers
-async function request(method, url, { body, headers = {}, okStatuses = [] } = {}) {
+async function request(method, url, { body, headers = {}, okStatuses = [], backoff = 1500 } = {}) {
 	for (let attempt = 1; attempt <= 6; attempt++) {
 		let res;
 		try {
@@ -44,7 +44,7 @@ async function request(method, url, { body, headers = {}, okStatuses = [] } = {}
 		}
 		if (res.ok || okStatuses.includes(res.status)) return res;
 		if (res.status === 429 || res.status >= 500) {
-			const wait = Number(res.headers.get("retry-after")) * 1000 || 1500 * attempt;
+			const wait = Number(res.headers.get("retry-after")) * 1000 || backoff * attempt;
 			await sleep(wait);
 			continue;
 		}
@@ -121,6 +121,7 @@ async function catalogDetails(ids) {
 					body: { items },
 					headers: csrf ? { "x-csrf-token": csrf } : {},
 					okStatuses: [403],
+					backoff: 12000, // Roblox throttles GitHub's servers; back off hard (12s, 24s, 36s...)
 				});
 			} catch (e) {
 				log(`catalog batch skipped: ${e.message}`);
@@ -137,7 +138,7 @@ async function catalogDetails(ids) {
 			for (const it of (await res.json()).data || []) out.set(Number(it.id), it);
 			break;
 		}
-		await sleep(400);
+		await sleep(5000);
 	}
 	return out;
 }
@@ -154,17 +155,17 @@ async function popularLimiteds() {
 	for (const l of lists) {
 		let cursor = "";
 		for (let p = 0; p < l.pages; p++) {
-			const url = `https://catalog.roblox.com/v1/search/items?category=All&salesTypeFilter=2&limit=120&${l.q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-			// Roblox rate-limits catalog search; a blocked page is skipped, never fatal.
+			const path = `/v1/search/items?category=All&salesTypeFilter=2&limit=120&${l.q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+			// Roblox rate-limits catalog search from GitHub; fall back to roproxy, and a
+			// page that still fails is skipped, never fatal.
 			let j;
-			try {
-				const res = await request("GET", url);
-				if (!res.ok) { log(`popular list skipped: ${res.status}`); break; }
-				j = await res.json();
-			} catch (e) {
-				log(`popular list skipped: ${e.message}`);
-				break;
+			for (const host of ["https://catalog.roblox.com", "https://catalog.roproxy.com"]) {
+				try {
+					const res = await request("GET", host + path);
+					if (res.ok) { j = await res.json(); break; }
+				} catch (e) { /* try the next host */ }
 			}
+			if (!j) { log(`popular list skipped: ${l.q}`); break; }
 			for (const it of j.data || []) if (it.itemType === "Asset") ids.add(Number(it.id));
 			cursor = j.nextPageCursor || "";
 			await sleep(3000);
