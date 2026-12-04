@@ -1,0 +1,24 @@
+name: Record limited prices
+
+on:
+  schedule:
+    - cron: "7 * * * *" # every hour, at minute 7
+  workflow_dispatch: {} # "Run workflow" button for a manual test
+
+concurrency:
+  group: record-prices
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node record.mjs
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          UNIVERSE_ID: "10780998137"
