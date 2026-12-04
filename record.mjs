@@ -136,6 +136,31 @@ async function catalogDetails(ids) {
 	return out;
 }
 
+// Always track the most popular limiteds too, so their graphs fill even before
+// anyone opens them in the game.
+async function popularLimiteds() {
+	const lists = [
+		{ q: "sortType=1&creatorTargetId=1&creatorType=User", pages: 2 }, // most favorited Roblox-made limiteds
+		{ q: "sortType=1", pages: 1 }, // most favorited limiteds overall
+		{ q: "sortType=2", pages: 1 }, // best selling limiteds
+	];
+	const ids = new Set();
+	for (const l of lists) {
+		let cursor = "";
+		for (let p = 0; p < l.pages; p++) {
+			const url = `https://catalog.roblox.com/v1/search/items?category=All&salesTypeFilter=2&limit=120&${l.q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+			const res = await request("GET", url);
+			if (!res.ok) { log(`popular list failed: ${res.status}`); break; }
+			const j = await res.json();
+			for (const it of j.data || []) if (it.itemType === "Asset") ids.add(Number(it.id));
+			cursor = j.nextPageCursor || "";
+			await sleep(500);
+			if (!cursor) break;
+		}
+	}
+	return [...ids];
+}
+
 // Same rules as the game's valueOf / restrictionsOf.
 function isLimited(it) {
 	return (it.itemRestrictions || []).some((r) => r === "Limited" || r === "LimitedUnique" || r === "Collectible");
@@ -191,8 +216,11 @@ async function main() {
 	let ids;
 	if (process.env.IDS) ids = process.env.IDS.split(",").map((s) => Number(s.trim())).filter(Boolean);
 	else {
-		const keys = await listKeys(HISTORY_STORE);
-		ids = keys.filter((k) => /^h_\d+$/.test(k)).map((k) => Number(k.slice(2)));
+		const keys = API_KEY ? await listKeys(HISTORY_STORE) : [];
+		const known = keys.filter((k) => /^h_\d+$/.test(k)).map((k) => Number(k.slice(2)));
+		const popular = await popularLimiteds();
+		ids = [...new Set([...known, ...popular])];
+		log(`${known.length} items the game tracks + ${popular.length} popular limiteds`);
 	}
 	log(`${ids.length} tracked items`);
 
