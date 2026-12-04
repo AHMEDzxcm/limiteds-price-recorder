@@ -293,7 +293,7 @@ async function main() {
 			Object.assign(m, movers);
 			const list = Object.entries(m).filter(([, e]) => now - (e.t || 0) < 2 * 86400);
 			list.sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
-			return Object.fromEntries(list.slice(0, 400));
+			return Object.fromEntries(list.slice(0, 2000)); // same cap as the game
 		});
 		log(`movers (${moverCount}): ${r}`);
 	} else {
