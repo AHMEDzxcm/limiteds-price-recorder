@@ -115,11 +115,17 @@ async function catalogDetails(ids) {
 	for (let i = 0; i < ids.length; i += 100) {
 		const items = ids.slice(i, i + 100).map((id) => ({ itemType: "Asset", id }));
 		for (let attempt = 1; attempt <= 5; attempt++) {
-			const res = await request("POST", "https://catalog.roblox.com/v1/catalog/items/details", {
-				body: { items },
-				headers: csrf ? { "x-csrf-token": csrf } : {},
-				okStatuses: [403],
-			});
+			let res;
+			try {
+				res = await request("POST", "https://catalog.roblox.com/v1/catalog/items/details", {
+					body: { items },
+					headers: csrf ? { "x-csrf-token": csrf } : {},
+					okStatuses: [403],
+				});
+			} catch (e) {
+				log(`catalog batch skipped: ${e.message}`);
+				break;
+			}
 			if (res.status === 403 && res.headers.get("x-csrf-token")) {
 				csrf = res.headers.get("x-csrf-token");
 				continue;
@@ -149,12 +155,19 @@ async function popularLimiteds() {
 		let cursor = "";
 		for (let p = 0; p < l.pages; p++) {
 			const url = `https://catalog.roblox.com/v1/search/items?category=All&salesTypeFilter=2&limit=120&${l.q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-			const res = await request("GET", url);
-			if (!res.ok) { log(`popular list failed: ${res.status}`); break; }
-			const j = await res.json();
+			// Roblox rate-limits catalog search; a blocked page is skipped, never fatal.
+			let j;
+			try {
+				const res = await request("GET", url);
+				if (!res.ok) { log(`popular list skipped: ${res.status}`); break; }
+				j = await res.json();
+			} catch (e) {
+				log(`popular list skipped: ${e.message}`);
+				break;
+			}
 			for (const it of j.data || []) if (it.itemType === "Asset") ids.add(Number(it.id));
 			cursor = j.nextPageCursor || "";
-			await sleep(500);
+			await sleep(3000);
 			if (!cursor) break;
 		}
 	}
