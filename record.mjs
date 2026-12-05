@@ -10,6 +10,9 @@
 //   UNIVERSE_ID     defaults to the Limiteds Tracker universe
 //   DRY_RUN=1       print what would be written, write nothing
 //   IDS=1,2,3       only these items (handy with DRY_RUN; skips listing keys)
+//   NOTIFY_MESSAGE_ID  id of the price-alert notification string from Creator Dashboard.
+//                      When set, players whose price alerts hit get a Roblox notification
+//                      (phone app + website). Unset = alerts only show inside the game.
 
 const API_KEY = process.env.ROBLOX_API_KEY || "";
 const UNIVERSE = process.env.UNIVERSE_ID || "10780998137";
@@ -18,6 +21,8 @@ const DRY = process.env.DRY_RUN === "1";
 // Must match LimitedTrackerShared.
 const HISTORY_STORE = "LimitedPriceHistory_v1";
 const MOVERS_STORE = "LimitedMovers_v1";
+const ALERTS_STORE = "LimitedAlerts_v1";
+const NOTIFY_ID = process.env.NOTIFY_MESSAGE_ID || "";
 const HISTORY_STEP = 3600;
 const HOURLY_KEEP = 336;
 const DAILY_KEEP = 730;
@@ -222,6 +227,77 @@ function valueAt(data, t) {
 
 const asList = (v) => (Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : []);
 
+// ------------------------------------------------------------------ price alerts (same rules as CheckAlerts in LimitedTrackerServer)
+// u_<userId> = { l: [{ i: itemId, k: "b"|"a", p: price, n?: copy name, s?: sell target }], t }
+// f_<userId> = { "<i>|<k>|<p>": firedAt, ... }  (shared with the game, so nothing fires twice)
+const ruleKey = (r) => `${r.i}|${r.k}|${r.p}`;
+const commas = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+async function sendNotification(userId, rule, item, value) {
+	const what = rule.s ? `${item.name} (${rule.n || "your copy"})` : item.name;
+	const res = await request("POST", `https://apis.roblox.com/cloud/v2/users/${userId}/notifications`, {
+		headers: { "x-api-key": API_KEY },
+		body: {
+			source: { universe: `universes/${UNIVERSE}` },
+			payload: {
+				message_id: NOTIFY_ID,
+				type: "MOMENT",
+				parameters: {
+					item: { string_value: what.slice(0, 60) },
+					price: { string_value: commas(value) },
+				},
+				join_experience: { launch_data: `item:${rule.i}` },
+				analytics_data: { category: rule.s ? "Sell target" : "Price alert" },
+			},
+		},
+		okStatuses: [400, 403, 404],
+	});
+	if (!res.ok) log(`notify ${userId}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+	return res.ok;
+}
+
+async function checkAlerts(details, now) {
+	let keys;
+	try { keys = (await listKeys(ALERTS_STORE)).filter((k) => /^u_\d+$/.test(k)); }
+	catch (e) { log(`alerts: ${e.message}`); return; }
+	if (keys.length === 0) { log("alerts: none set"); return; }
+	const users = [];
+	for (const k of keys) {
+		const e = await getEntry(ALERTS_STORE, k);
+		const rules = asList(e && e.value && e.value.l).filter((r) => r && Number.isFinite(r.i) && Number.isFinite(r.p));
+		if (rules.length) users.push({ id: k.slice(2), rules });
+	}
+	const need = [...new Set(users.flatMap((u) => u.rules.map((r) => r.i)))].filter((id) => !details.has(id));
+	if (need.length) for (const [id, it] of await catalogDetails(need)) details.set(id, it);
+	const counts = { users: users.length, hit: 0, sent: 0 };
+	for (const u of users) {
+		const hits = [];
+		for (const r of u.rules) {
+			const it = details.get(r.i);
+			const v = it && isLimited(it) ? valueOf(it) : undefined;
+			if (!v || v > MAX_REAL_PRICE) continue;
+			if ((r.k === "b" && v <= r.p) || (r.k === "a" && v >= r.p)) hits.push({ r, it, v });
+		}
+		if (!hits.length) continue;
+		let newly = [];
+		const res = await updateEntry(ALERTS_STORE, `f_${u.id}`, (old) => {
+			const f = old && typeof old === "object" && !Array.isArray(old) ? old : {};
+			newly = hits.filter((h) => !f[ruleKey(h.r)]);
+			if (!newly.length) return undefined;
+			for (const h of newly) f[ruleKey(h.r)] = now;
+			return f;
+		});
+		if (!newly.length || (res !== "written" && res !== "dry")) continue;
+		counts.hit += newly.length;
+		// Roblox allows about one notification per player per day; send the first hit.
+		if (NOTIFY_ID && !DRY) {
+			const h = newly[0];
+			if (await sendNotification(u.id, h.r, h.it, h.v)) counts.sent++;
+		} else if (DRY) log(`  would notify ${u.id}: ${newly[0].it.name} ${newly[0].r.k} ${newly[0].r.p}`);
+	}
+	log("alerts:", JSON.stringify(counts), NOTIFY_ID ? "" : "(NOTIFY_MESSAGE_ID not set: in-game only)");
+}
+
 // ------------------------------------------------------------------ main
 async function main() {
 	if (!API_KEY && !DRY) throw new Error("ROBLOX_API_KEY is not set");
@@ -300,6 +376,8 @@ async function main() {
 	} else {
 		log(`movers: ${moverCount} with a full day of data`);
 	}
+
+	if (API_KEY && !process.env.IDS) await checkAlerts(details, now);
 }
 
 main().catch((e) => {
