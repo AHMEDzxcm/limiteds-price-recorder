@@ -63,16 +63,23 @@ const ds = (method, path, opts = {}) =>
 
 // ------------------------------------------------------------------ data stores (Open Cloud v2)
 async function listKeys(store) {
-	const keys = [];
-	let token = "";
-	do {
-		const res = await ds("GET", `${encodeURIComponent(store)}/entries?maxPageSize=256${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
-		if (!res.ok) throw new Error(`list ${store}: ${res.status} ${await res.text()}`);
-		const j = await res.json();
-		for (const e of j.dataStoreEntries || []) keys.push(e.id);
-		token = j.nextPageToken || "";
-	} while (token);
-	return keys;
+	// The game saves in the default "global" scope; the unscoped list returned nothing.
+	const keys = new Set();
+	for (const base of [`${encodeURIComponent(store)}/scopes/global/entries`, `${encodeURIComponent(store)}/entries`]) {
+		let token = "";
+		do {
+			const res = await ds("GET", `${base}?maxPageSize=256${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
+			if (!res.ok) throw new Error(`list ${store}: ${res.status} ${await res.text()}`);
+			const j = await res.json();
+			for (const e of j.dataStoreEntries || []) {
+				const id = String(e.id || e.path || "").split("/").pop();
+				if (id) keys.add(id);
+			}
+			token = j.nextPageToken || "";
+		} while (token);
+		if (keys.size) break;
+	}
+	return [...keys];
 }
 
 async function getEntry(store, key) {
