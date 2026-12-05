@@ -113,7 +113,8 @@ let csrf = "";
 async function catalogDetails(ids) {
 	const out = new Map();
 	for (let i = 0; i < ids.length; i += 100) {
-		const items = ids.slice(i, i + 100).map((id) => ({ itemType: "Asset", id }));
+		// Negative ids are bundles (limited heads / bodies), same as in the game.
+		const items = ids.slice(i, i + 100).map((id) => (id < 0 ? { itemType: "Bundle", id: -id } : { itemType: "Asset", id }));
 		for (let attempt = 1; attempt <= 5; attempt++) {
 			let res;
 			try {
@@ -135,7 +136,7 @@ async function catalogDetails(ids) {
 				log(`catalog batch failed: ${res.status}`);
 				break;
 			}
-			for (const it of (await res.json()).data || []) out.set(Number(it.id), it);
+			for (const it of (await res.json()).data || []) out.set(it.itemType === "Bundle" ? -Number(it.id) : Number(it.id), it);
 			break;
 		}
 		await sleep(5000);
@@ -166,7 +167,7 @@ async function popularLimiteds() {
 				} catch (e) { /* try the next host */ }
 			}
 			if (!j) { log(`popular list skipped: ${l.q}`); break; }
-			for (const it of j.data || []) if (it.itemType === "Asset") ids.add(Number(it.id));
+			for (const it of j.data || []) ids.add(it.itemType === "Bundle" ? -Number(it.id) : Number(it.id));
 			cursor = j.nextPageCursor || "";
 			await sleep(3000);
 			if (!cursor) break;
@@ -231,7 +232,7 @@ async function main() {
 	if (process.env.IDS) ids = process.env.IDS.split(",").map((s) => Number(s.trim())).filter(Boolean);
 	else {
 		const keys = API_KEY ? await listKeys(HISTORY_STORE) : [];
-		const known = keys.filter((k) => /^h_\d+$/.test(k)).map((k) => Number(k.slice(2)));
+		const known = keys.filter((k) => /^h_-?\d+$/.test(k)).map((k) => Number(k.slice(2)));
 		const popular = await popularLimiteds();
 		ids = [...new Set([...known, ...popular])];
 		log(`${known.length} items the game tracks + ${popular.length} popular limiteds`);
