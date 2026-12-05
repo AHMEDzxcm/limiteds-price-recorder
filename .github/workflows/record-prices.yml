@@ -22,3 +22,4 @@ jobs:
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           UNIVERSE_ID: "10780998137"
+          NOTIFY_MESSAGE_ID: ${{ vars.NOTIFY_MESSAGE_ID }}
